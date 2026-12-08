@@ -1,10 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { ServerStatusProvider } from "./services/serverStatus";
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 root.render(
   <React.StrictMode>
-    <App />
+    <ServerStatusProvider>
+      <App />
+    </ServerStatusProvider>
   </React.StrictMode>
 );

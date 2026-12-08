@@ -8,6 +8,8 @@ import KickoffCalibrator from "./components/KickoffCalibrator";
 import EventList from "./components/EventList";
 import EventTimeline from "./components/EventTimeline";
 import PlayerHighlights from "./components/PlayerHighlights";
+import ServerStatusBadge from "./components/ServerStatusBadge";
+import DemoSection from "./components/DemoSection";
 import { scanClock } from "./services/api";
 import { interpolateVideoTime } from "./services/clockUtils";
 import { loadSavedOffsets, saveOffsets } from "./services/syncStore"; // SYNC PERSIST (remove to disable)
@@ -68,19 +70,25 @@ export default function App() {
   const [scanError, setScanError]     = useState(null);
 
   const videoRef = useRef(null);
+  // Identifies the latest scan so a slow scan of a previous video can't
+  // overwrite the current one's result.
+  const scanIdRef = useRef(0);
 
   // ── Unified video-time converter ─────────────────────────────────────────
   // All components use this instead of calling match_seconds + kickoffOffset
   // directly, so the clock-map path is automatically used when available.
   const toVideoTime = useCallback((matchSeconds, period = 1) => {
+    // A manual per-half sync is an explicit user override, so it wins for
+    // its half; otherwise the scanned clock map; otherwise the other half's
+    // manual offset.
+    const own = halfOffsets[period];
+    if (own !== null && own !== undefined) return matchSeconds + own;
     if (clockMap && clockMap.length > 0) {
-      return interpolateVideoTime(matchSeconds, clockMap, period);
+      const t = interpolateVideoTime(matchSeconds, clockMap, period);
+      if (t !== null) return t;
     }
-    // Use per-half offset — fall back to the other half if only one is set
-    const offset = halfOffsets[period] ?? halfOffsets[period === 1 ? 2 : 1];
-    if (offset !== null && offset !== undefined) {
-      return matchSeconds + offset;
-    }
+    const other = halfOffsets[period === 1 ? 2 : 1];
+    if (other !== null && other !== undefined) return matchSeconds + other;
     return null;
   }, [clockMap, halfOffsets]);
 
@@ -94,26 +102,29 @@ export default function App() {
   }, [halfOffsets, videoFilename]);
 
   // ── Auto-scan when a video is uploaded ──────────────────────────────────
-  const startScan = useCallback(async (filename) => {
+  const startScan = useCallback(async (filename, force = false) => {
+    const scanId = ++scanIdRef.current;
     setScanStatus(SCAN_RUNNING);
     setScanError(null);
     setClockMap(null);
     try {
-      const { data } = await scanClock(filename);
+      const { data } = await scanClock(filename, force);
+      if (scanId !== scanIdRef.current) return;
       if (data.frame_count >= 10) {
         setClockMap(data.clock_map);
         setScanStatus(SCAN_DONE);
       } else {
         setScanError(
           data.frame_count === 0
-            ? "No clock readings found — enter the match time manually below."
+            ? "Couldn't find a readable broadcast clock — sync each half manually below."
             : `Only ${data.frame_count} clock readings found — sync manually for accuracy.`
         );
         setScanStatus(SCAN_FAILED);
       }
     } catch (err) {
+      if (scanId !== scanIdRef.current) return;
       const msg = err.response?.data?.error ?? err.message ?? "Scan failed";
-      setScanError(msg);
+      setScanError(`Clock scan failed: ${msg} — sync each half manually below.`);
       setScanStatus(SCAN_FAILED);
     }
   }, []);
@@ -126,10 +137,13 @@ export default function App() {
     // SYNC PERSIST: restore saved sync for this video (remove → setHalfOffsets({ 1: null, 2: null }))
     setHalfOffsets(filename ? loadSavedOffsets(filename) : { 1: null, 2: null });
     setClockMap(null);
-    setScanStatus(SCAN_IDLE);
     setScanError(null);
-
-    // Auto-scan disabled — use manual half calibration below
+    if (filename) {
+      startScan(filename);
+    } else {
+      scanIdRef.current++;   // drop any scan still running for a previous video
+      setScanStatus(SCAN_IDLE);
+    }
   }, [startScan]);
 
   const handleMatchSelected = useCallback((_matchId, fetchedEvents) => {
@@ -178,6 +192,7 @@ export default function App() {
                 clock — then every shot, goal and card is one click away, and any
                 moment cuts straight to a clip.
               </p>
+              <ServerStatusBadge />
             </div>
           )}
 
@@ -212,6 +227,8 @@ export default function App() {
               ))}
             </ul>
           )}
+
+          {!videoUrl && <DemoSection />}
         </div>
 
         {videoUrl && (
@@ -234,6 +251,7 @@ export default function App() {
                 scanStatus={scanStatus}
                 scanError={scanError}
                 clockMapSize={clockMap ? clockMap.length : 0}
+                onRescan={videoFilename ? () => startScan(videoFilename, true) : undefined}
               />
 
               {timelineReady && (

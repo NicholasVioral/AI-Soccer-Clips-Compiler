@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { generateClips, API_URL } from "../services/api";
+import ServerStatusBadge from "./ServerStatusBadge";
 import { loadOverrides, saveOverrides, parseVideoTime } from "../services/clipOverrides";
 import ExternalClips from "./ExternalClips";
 import styles from "./PlayerHighlights.module.css";
@@ -146,6 +147,8 @@ export default function PlayerHighlights({
   const [progress, setProgress]             = useState(null); // "3 / 12 clips"
   const [clipId, setClipId]                 = useState(null);
   const [error, setError]                   = useState(null);
+  const [compileStart, setCompileStart]     = useState(null); // ms timestamp
+  const [compileElapsed, setCompileElapsed] = useState(0);    // seconds
 
   // External clips (e.g. a YouTube celebration) to splice into the reel, in a
   // manually-ordered list, plus where they go relative to the event clips.
@@ -324,6 +327,8 @@ export default function PlayerHighlights({
     setError(null);
     setClipId(null);
     setProgress(`0 / ${totalCount} clips`);
+    setCompileStart(Date.now());
+    setCompileElapsed(0);
 
     // Attach any manual video-time override so the backend shifts that clip.
     const chosenEvents = events
@@ -355,9 +360,23 @@ export default function PlayerHighlights({
       );
     } finally {
       setGenerating(false);
+      setCompileStart(null);
     }
   }, [selected, events, overrides, videoFilename, clockMap, halfOffsets,
       duration, externalClips, externalPlacement]);
+
+  // Elapsed-time counter while a compile runs. The backend does the whole reel
+  // in one request, so elapsed time is the only progress we can show.
+  useEffect(() => {
+    if (!compileStart) return;
+    const id = setInterval(
+      () => setCompileElapsed(Math.floor((Date.now() - compileStart) / 1000)),
+      1000
+    );
+    return () => clearInterval(id);
+  }, [compileStart]);
+
+  const fmtElapsed = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
   const downloadUrl = clipId ? `${API_URL}/api/clips/${clipId}` : null;
 
@@ -513,6 +532,7 @@ export default function PlayerHighlights({
           />
 
           {/* ── Generate button ─────────────────────────────────────────── */}
+          <ServerStatusBadge errorMessage="Server unavailable right now. Try again in a minute." />
           {error && <p className={styles.error}>{error}</p>}
 
           {(() => {
@@ -540,7 +560,7 @@ export default function PlayerHighlights({
               {generating ? (
                 <>
                   <span className={styles.spinner} />
-                  {progress ?? "Generating…"}
+                  {`Compiling ${totalCount} clip${totalCount !== 1 ? "s" : ""}… ${fmtElapsed(compileElapsed)}`}
                 </>
               ) : (
                 `Generate ${totalCount} clip${totalCount !== 1 ? "s" : ""}`
@@ -565,6 +585,14 @@ export default function PlayerHighlights({
             </div>
           );
           })()}
+
+          {!clipId && (
+            <p className={styles.compileNote}>
+              {generating
+                ? "Still working. Compiles run on a free shared CPU, so an 8-clip reel takes about 4 minutes. Keep this tab open."
+                : "Compiles run on a free shared CPU and can take a few minutes."}
+            </p>
+          )}
 
           {!isSynced && selected.size > 0 && !externalClips.length && (
             <p className={styles.hint}>Waiting for clock sync to enable clip generation.</p>

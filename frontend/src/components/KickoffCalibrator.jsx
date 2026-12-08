@@ -149,8 +149,12 @@ export default function KickoffCalibrator({
   scanStatus = "idle",
   scanError  = null,
   clockMapSize = 0,
+  onRescan,
 }) {
-  const autoSynced  = scanStatus === "done" && clockMapSize >= 10;
+  const anySynced  = halfOffsets[1] !== null || halfOffsets[2] !== null;
+  // A saved manual sync overrides the scan, so only show the auto-synced
+  // summary when no manual offset is in effect.
+  const autoSynced = scanStatus === "done" && clockMapSize >= 10 && !anySynced;
   const [showManual, setShowManual] = useState(false);
 
   // Build period-specific presets from StatsBomb Kick Off events
@@ -176,7 +180,7 @@ export default function KickoffCalibrator({
         </div>
         <div className={styles.scanningRow}>
           <span className={styles.spinner} />
-          <span className={styles.scanningText}>Scanning broadcast clock… this takes ~30–60 seconds</span>
+          <span className={styles.scanningText}>Reading the broadcast clock… this takes 1–2 minutes</span>
         </div>
       </div>
     );
@@ -202,8 +206,6 @@ export default function KickoffCalibrator({
     );
   }
 
-  const anySynced = halfOffsets[1] !== null || halfOffsets[2] !== null;
-
   return (
     <div className={`${styles.panel} ${anySynced ? styles.done : ""}`}>
       <div className={styles.header}>
@@ -213,7 +215,19 @@ export default function KickoffCalibrator({
       </div>
 
       {scanStatus === "failed" && scanError && (
-        <p className={styles.tip}>{scanError}</p>
+        <p className={styles.tip}>
+          {scanError}{" "}
+          {onRescan && (
+            <button className={styles.remarkLink} onClick={onRescan}>Scan again</button>
+          )}
+        </p>
+      )}
+
+      {scanStatus === "done" && clockMapSize >= 10 && anySynced && (
+        <p className={styles.tip}>
+          Broadcast clock scanned ({clockMapSize} reference frames); your manual
+          sync overrides it for each half you set. Re-sync a half to clear it.
+        </p>
       )}
 
       <p className={styles.tip}>

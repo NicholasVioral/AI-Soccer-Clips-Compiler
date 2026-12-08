@@ -1,5 +1,5 @@
 import os
-from flask import Flask
+from flask import Flask, jsonify
 from flask_cors import CORS
 from routes.upload import upload_bp
 from routes.statsbomb import statsbomb_bp
@@ -34,6 +34,12 @@ app.register_blueprint(clips_bp, url_prefix="/api")
 app.register_blueprint(video_bp, url_prefix="/api")
 app.register_blueprint(external_bp, url_prefix="/api")
 app.register_blueprint(footballia_bp, url_prefix="/api")
+
+
+@app.route("/api/health", methods=["GET"])
+def health():
+    """Cheap liveness ping the frontend uses to wake the free-tier instance."""
+    return jsonify({"status": "ok"}), 200
 
 if __name__ == "__main__":
     # use_reloader=False prevents the watchdog from watching site-packages

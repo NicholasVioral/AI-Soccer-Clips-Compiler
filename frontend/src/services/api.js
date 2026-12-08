@@ -37,6 +37,11 @@ export const generateClips = (payload) =>
 
 export const checkFfmpeg = () => api.get("/clips/check");
 
+// Liveness ping. A sleeping Render instance holds this request open while it
+// boots (~50 s), so the caller passes a generous timeout.
+export const checkHealth = (timeout = 90_000, signal) =>
+  api.get("/health", { timeout, signal });
+
 // ── External clips (YouTube etc.) ──────────────────────────────────────────
 // Downloading a section can take a while over the network, so allow 5 min.
 export const addExternalClip = ({ url, start, end, label }) =>
@@ -49,8 +54,9 @@ export const checkExternalClips = () => api.get("/external-clips/check");
 // Direct URL for previewing / <video src> — bypasses axios.
 export const externalClipUrl = (id) => `${API_URL}/api/external-clips/${id}`;
 
-export const scanClock = (filename) =>
-  api.post("/video/scan-clock", { filename }, { timeout: 300_000 }); // 5-min timeout
+// Results are cached per video on the server; force=true rescans.
+export const scanClock = (filename, force = false) =>
+  api.post("/video/scan-clock", { filename, force }, { timeout: 300_000 }); // 5-min timeout
 
 export const checkScanAvailable = () => api.get("/video/scan-check");
 

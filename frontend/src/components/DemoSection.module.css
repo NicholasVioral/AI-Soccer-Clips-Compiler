@@ -1,0 +1,79 @@
+/* "See it in action" — demo videos for when the free backend is asleep */
+.demo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  scroll-margin-top: 1.5rem;
+}
+
+.heading {
+  font-size: 0.7rem;
+  color: #7c5cfc;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  font-weight: 700;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.item {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  background: #13141f;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 14px;
+  padding: 0.75rem;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+}
+
+.video,
+.placeholder {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  background: #0b0c14;
+}
+
+.video {
+  display: block;
+  object-fit: contain;
+}
+
+.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed rgba(124, 92, 252, 0.3);
+  font-size: 0.78rem;
+  color: #4e4f6b;
+}
+
+.item figcaption {
+  padding: 0 0.3rem 0.2rem;
+}
+
+.item h3 {
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: #f0f0f8;
+  letter-spacing: -0.01em;
+  margin-bottom: 0.22rem;
+}
+
+.item p {
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: #7b7d97;
+}
+
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

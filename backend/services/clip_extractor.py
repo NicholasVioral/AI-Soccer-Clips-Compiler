@@ -286,20 +286,34 @@ def _to_video_time(
     half_offsets: dict | None,
     period: int = 1,
 ) -> float | None:
-    """Convert match seconds to video seconds using clock map or per-half offset."""
+    """
+    Convert match seconds to video seconds. Mirrors the frontend's
+    toVideoTime: a manual offset for this half wins (explicit user
+    override), then the scanned clock map, then the other half's offset.
+    """
     from services.clock_scanner import interpolate_video_time
+
+    def offset_for(p) -> float | None:
+        if not half_offsets:
+            return None
+        # JSON object keys arrive as strings ("1"), Python callers may use ints.
+        value = half_offsets.get(p, half_offsets.get(str(p)))
+        return float(value) if value is not None else None
+
+    own = offset_for(period)
+    if own is not None:
+        return match_s + own
 
     if clock_map:
         # Splice-aware: picks the right continuous chunk for the period and
         # extrapolates up to 10 min beyond the scanned range on its own.
-        return interpolate_video_time(match_s, clock_map, period)
+        t = interpolate_video_time(match_s, clock_map, period)
+        if t is not None:
+            return t
 
-    if half_offsets:
-        offset = (half_offsets.get(period)
-                  or half_offsets.get(1)
-                  or half_offsets.get(2))
-        if offset is not None:
-            return match_s + offset
+    other = offset_for(2 if period == 1 else 1)
+    if other is not None:
+        return match_s + other
     return None
 
 

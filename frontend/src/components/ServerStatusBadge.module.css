@@ -1,0 +1,75 @@
+/* Server wake-up pill — styled like the landing page's eyebrow chip */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: #a996ff;
+  background: rgba(124, 92, 252, 0.09);
+  border: 1px solid rgba(124, 92, 252, 0.24);
+  border-radius: 999px;
+  padding: 0.32rem 0.75rem;
+  opacity: 1;
+  transition: opacity 0.6s ease;
+}
+
+.fading {
+  opacity: 0;
+}
+
+.waking {
+  color: #a996ff;
+}
+
+.ready {
+  color: #6ee7b7;
+  background: rgba(46, 204, 113, 0.08);
+  border-color: rgba(46, 204, 113, 0.25);
+}
+
+.error {
+  color: #f39c12;
+  background: rgba(243, 156, 18, 0.07);
+  border-color: rgba(243, 156, 18, 0.2);
+  border-radius: 10px;
+}
+
+.error a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.spinner {
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  border: 2px solid rgba(169, 150, 255, 0.25);
+  border-top-color: #a996ff;
+  border-radius: 50%;
+  animation: badgeSpin 0.8s linear infinite;
+}
+
+.elapsed {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #7b7d97;
+}
+
+@keyframes badgeSpin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+  .badge { transition: none; }
+}

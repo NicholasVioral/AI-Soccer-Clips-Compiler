@@ -6,10 +6,11 @@ __pycache__/
 env/
 *.egg-info/
 
-# Uploads & generated clips
+# Uploads, generated clips & cached clock scans
 backend/uploads/
 backend/clips/
 backend/external/
+backend/clock_cache/
 
 # Video files
 *.mp4

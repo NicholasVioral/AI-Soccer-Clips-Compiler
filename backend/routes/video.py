@@ -1,28 +1,82 @@
+import hashlib
+import json
+import logging
 import os
 from flask import Blueprint, request, jsonify, current_app
 from services.clock_scanner import scan_video_clock, scan_available, debug_frames
-from services.video_sources import resolve_source
+from services.video_sources import resolve_source, is_url
+
+log = logging.getLogger(__name__)
 
 video_bp = Blueprint("video", __name__)
+
+# Bump when the scanner changes in a way that invalidates cached clock maps.
+_SCAN_CACHE_VERSION = 2
+
+
+def _cache_path(video_path: str) -> str | None:
+    """
+    Cache file for *video_path*'s clock map. Local files are keyed by path,
+    size and mtime so a replaced upload is rescanned; remote URLs by URL.
+    """
+    if is_url(video_path):
+        key = video_path
+    else:
+        try:
+            st = os.stat(video_path)
+        except OSError:
+            return None
+        key = f"{os.path.abspath(video_path)}|{st.st_size}|{int(st.st_mtime)}"
+    digest = hashlib.sha1(f"v{_SCAN_CACHE_VERSION}|{key}".encode()).hexdigest()[:20]
+    folder = os.path.join(current_app.root_path, "clock_cache")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"{digest}.json")
+
+
+def _load_cached(path: str | None) -> list | None:
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _save_cached(path: str | None, clock_map: list) -> None:
+    if not path:
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(clock_map, f)
+    except OSError as exc:
+        log.warning("Could not cache clock map: %s", exc)
 
 
 @video_bp.route("/video/scan-clock", methods=["POST"])
 def scan_clock():
     """
     POST /api/video/scan-clock
-    Body: {"filename": "barcelona_juventus.mp4"}
+    Body: {"filename": "barcelona_juventus.mp4", "force": false}
+
+    Results are cached per video (backend/clock_cache/); pass "force": true
+    to rescan.
 
     Scans the video, OCRs the broadcast clock from sampled frames, and returns
     a lookup table used by the frontend to convert match time → video position.
 
     Returns:
         {"clock_map": [{"video_seconds": float, "match_seconds": int}, ...],
-         "frame_count": int}
+         "frame_count": int, "cached": bool}
+
+    An empty clock_map means no readable clock was found; the frontend then
+    falls back to manual per-half kickoff sync.
     """
     if not scan_available():
         return jsonify({
             "error": (
-                "Clock scanning requires opencv-python and pytesseract.\n"
+                "Clock scanning requires opencv-python, pytesseract and the Tesseract binary.\n"
                 "Run: python -m pip install opencv-python pytesseract\n"
                 "Then install Tesseract: winget install UB-Mannheim.TesseractOCR"
             )
@@ -38,14 +92,23 @@ def scan_clock():
     if video_path is None:
         return jsonify({"error": f"Video not found: {filename}"}), 404
 
-    try:
-        clock_map = scan_video_clock(video_path)
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+    force      = bool(data.get("force"))
+    cache_file = _cache_path(video_path)
+    clock_map  = None if force else _load_cached(cache_file)
+    cached     = clock_map is not None
+
+    if clock_map is None:
+        try:
+            clock_map = scan_video_clock(video_path)
+        except Exception as exc:
+            log.exception("Clock scan failed for %s", filename)
+            return jsonify({"error": str(exc)}), 500
+        _save_cached(cache_file, clock_map)
 
     return jsonify({
         "clock_map":   clock_map,
         "frame_count": len(clock_map),
+        "cached":      cached,
     }), 200
 
 

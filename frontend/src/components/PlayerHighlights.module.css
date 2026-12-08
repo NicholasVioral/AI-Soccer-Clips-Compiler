@@ -446,6 +446,12 @@
   color: #e74c3c;
 }
 
+.compileNote {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: #7b7d97;
+}
+
 .hint {
   font-size: 0.72rem;
   color: #f39c12;
