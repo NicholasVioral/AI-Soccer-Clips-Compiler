@@ -21,7 +21,7 @@ import sys
 import tempfile
 import uuid
 
-from services.clip_extractor import _run, require_ffmpeg
+from services.clip_extractor import X264_ARGS, _run, require_ffmpeg
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +152,7 @@ def download_external_clip(
             "ffmpeg", "-y",
             "-i", raw_path,
             "-t", f"{duration:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:v", "libx264", *X264_ARGS,
             "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
             "-movflags", "+faststart",

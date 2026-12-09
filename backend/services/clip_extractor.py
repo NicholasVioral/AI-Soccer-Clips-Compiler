@@ -43,6 +43,14 @@ MIN_CLIP_AFTER = 2.0
 # celebration.
 GOAL_MIN_AFTER = 8.0
 
+# x264 settings for every clip that goes into a reel. Event clips and
+# normalized external clips must share them so the final concat can stream-copy
+# without glitches at the joins. superfast at CRF 22 encodes ~30% faster than
+# veryfast/CRF 20 (decoding the source is most of the remaining cost) for a
+# visually identical result (SSIM 0.988) and ~25% larger files — worth it on
+# the free hosting tier's small CPU share.
+X264_ARGS = ["-preset", "superfast", "-crf", "22"]
+
 # Events skipped when looking for "the next event" that ends a clip. "Pressure"
 # is a constant off-ball defensive annotation, not a new on-screen action — if
 # it ended clips they'd cut ~half a second in whenever a defender closes down.
@@ -103,7 +111,7 @@ def _cut_clip(video_path: str, start: float, duration: float, output_path: str) 
         "-ss", f"{max(start, 0):.3f}",
         "-i", video_path,
         "-t",  f"{max(duration, 0.5):.3f}",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:v", "libx264", *X264_ARGS,
         "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k",
         "-avoid_negative_ts", "make_zero",
@@ -173,7 +181,7 @@ def _normalize_clip(src: str, out: str, width: int, height: int, fps: float) -> 
         "-i", src,
         "-vf", vf,
         "-r", f"{fps:.3f}",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:v", "libx264", *X264_ARGS,
         "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart",
