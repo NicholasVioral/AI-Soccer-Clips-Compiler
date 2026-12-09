@@ -61,7 +61,7 @@ export const scanClock = (filename, force = false) =>
 // Reads the on-screen scoreboard and matches it to a StatsBomb fixture.
 // Returns a match_info object (confidence "ocr_*" when it found the teams).
 export const detectMatch = (filename) =>
-  api.post("/video/detect-match", { filename }, { timeout: 180_000 });
+  api.post("/video/detect-match", { filename }, { timeout: 300_000 });
 
 export const checkScanAvailable = () => api.get("/video/scan-check");
 

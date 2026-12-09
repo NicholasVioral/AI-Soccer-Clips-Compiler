@@ -34,9 +34,10 @@ log = logging.getLogger(__name__)
 # Fractions of the video to sample. Avoid the very start (pre-match, no
 # scoreboard) and the end (post-match).
 _SAMPLE_FRACTIONS = [0.12, 0.22, 0.32, 0.42, 0.58, 0.68, 0.78, 0.88]
-# Stop sampling once the leading fixture has this many frame votes and the
-# runner-up has none.
+# Stop sampling once the leading fixture has this many frame votes and leads
+# the runner-up by at least _EARLY_STOP_LEAD.
 _EARLY_STOP_VOTES = 3
+_EARLY_STOP_LEAD = 2
 
 # Band through the clock row: this many clock-digit heights either side.
 _BAND_REACH = 28
@@ -155,7 +156,10 @@ def _grab(source: str, ts: float):
     import numpy as np
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{ts:.2f}", "-i", source,
+            # -skip_frame nokey: return the nearest keyframe without decoding
+            # the frames after it — any frame showing the scoreboard will do,
+            # and it's much cheaper on the small hosted CPU.
+            ["ffmpeg", "-v", "error", "-skip_frame", "nokey", "-ss", f"{ts:.2f}", "-i", source,
              "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
             capture_output=True, timeout=60,
         )
@@ -196,9 +200,9 @@ def _frame_text(frame) -> str:
         gray = cv2.cvtColor(cv2.resize(crop, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC),
                             cv2.COLOR_BGR2GRAY)
         _, bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        for img, psm in ((gray, 7), (bw, 7), (gray, 11)):
+        for img in (gray, bw):
             try:
-                texts.append(pytesseract.image_to_string(img, config=f"--psm {psm}"))
+                texts.append(pytesseract.image_to_string(img, config="--psm 7"))
             except Exception as exc:
                 log.debug("band OCR failed: %s", exc)
     else:
@@ -299,7 +303,8 @@ def detect_match(source: str) -> dict:
                     votes[pair] += 1
 
         top = votes.most_common(2)
-        if top and top[0][1] >= _EARLY_STOP_VOTES and (len(top) < 2 or top[1][1] == 0):
+        lead = top[0][1] - (top[1][1] if len(top) > 1 else 0) if top else 0
+        if top and top[0][1] >= _EARLY_STOP_VOTES and lead >= _EARLY_STOP_LEAD:
             break
 
     raw = " | ".join(s for s in raw_samples if s)[:400] or None
