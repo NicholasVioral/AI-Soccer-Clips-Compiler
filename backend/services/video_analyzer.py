@@ -1,13 +1,15 @@
 """
-Video analyzer — attempts to identify the soccer match in an uploaded video.
+Video analyzer — identifies the soccer match in a video.
 
-Detection pipeline (first successful method wins, rest used as fallback):
+  * analyze_video()           — instant, filename-based ("Team A vs Team B",
+                                dates); returned with the upload/register
+                                response so the video opens immediately.
+  * detect_from_scoreboard()  — reads the on-screen scoreboard
+                                (services.team_detector, a few seconds to a
+                                minute); the frontend calls it separately via
+                                /api/video/detect-match.
 
-  1. OCR scoreboard  — extracts frames, reads the on-screen scoreboard
-  2. Filename parse  — looks for "Team A vs Team B" or a date in the filename
-
-The result dict is returned directly as the `match_info` JSON payload in the
-/api/upload response and consumed by the frontend MatchSelector component.
+Both return the `match_info` shape the frontend MatchSelector consumes.
 """
 
 from __future__ import annotations
@@ -19,11 +21,11 @@ import re
 log = logging.getLogger(__name__)
 
 
-# ── Public entry point ───────────────────────────────────────────────────────
+# ── Public entry points ──────────────────────────────────────────────────────
 
 def analyze_video(file_path: str, filename: str) -> dict:
     """
-    Analyse *file_path* and return a match_info dict::
+    Filename-based match_info::
 
         {
             "raw_filename":    str,
@@ -32,72 +34,52 @@ def analyze_video(file_path: str, filename: str) -> dict:
             "detected_teams":  [home, away] | [],
             "detected_date":   "YYYY-MM-DD" | null,
             "ocr_raw_text":    str | null,
-            "ocr_backend":     "easyocr" | "pytesseract" | "none",
+            "ocr_backend":     "tesseract" | "none",
             "note":            str,
         }
     """
-    filename_result = _analyze_filename(filename)
-    ocr_result      = _analyze_ocr(file_path)
-
-    # Merge: prefer OCR teams if found, then filename teams
-    detected_teams = ocr_result["teams"] or filename_result["teams"]
-
-    # Confidence label
-    ocr_conf = ocr_result["confidence"]      # float 0–1
-    if ocr_result["teams"] and ocr_conf >= 0.75:
-        confidence = "ocr_high"
-    elif ocr_result["teams"] and ocr_conf >= 0.45:
-        confidence = "ocr_medium"
-    elif ocr_result["teams"]:
-        confidence = "ocr_low"
-    elif filename_result["teams"]:
-        confidence = "filename"
-    else:
-        confidence = "none"
-
-    note = _build_note(confidence, ocr_result)
-
+    fn = _analyze_filename(filename)
+    confidence = "filename" if fn["teams"] else "none"
     return {
         "raw_filename":   filename,
         "confidence":     confidence,
-        "detected_teams": detected_teams,
-        "detected_date":  filename_result["date"],
-        "ocr_raw_text":   ocr_result["raw_text"],
-        "ocr_backend":    ocr_result["backend"],
-        "note":           note,
+        "detected_teams": fn["teams"],
+        "detected_date":  fn["date"],
+        "ocr_raw_text":   None,
+        "ocr_backend":    "none",
+        "note":           _build_note(confidence),
     }
 
 
-# ── OCR detection ────────────────────────────────────────────────────────────
-
-def _analyze_ocr(file_path: str) -> dict:
+def detect_from_scoreboard(source: str, filename: str) -> dict:
     """
-    Run the OCR engine.  Returns a safe dict even if OCR is unavailable
-    or raises an exception.
+    match_info from the on-screen scoreboard of *source* (local path or URL),
+    falling back to the filename result when the scoreboard can't be matched.
+    Team names are StatsBomb's own, so searching for them finds the fixture.
     """
-    # Remote sources (HTTP URLs) skip OCR — sampling frames from a ~1 GB video
-    # over the network to OCR a scoreboard is impractical on the deployed
-    # instance. Filename parsing still runs and the user can search manually.
-    if not os.path.isfile(file_path):
-        return {"teams": [], "confidence": 0.0, "raw_text": None, "backend": "none"}
-
+    base = analyze_video(source, filename)
     try:
-        from services.ocr_engine import detect_teams_from_video
-        result = detect_teams_from_video(file_path)
-        teams = []
-        if result.get("home") and result.get("away"):
-            teams = [result["home"], result["away"]]
-        elif result.get("home"):
-            teams = [result["home"]]
-        return {
-            "teams":      teams,
-            "confidence": result.get("confidence", 0.0),
-            "raw_text":   result.get("raw_text"),
-            "backend":    result.get("backend", "none"),
-        }
+        from services.team_detector import detect_match
+        result = detect_match(source)
     except Exception as exc:
-        log.warning("OCR analysis failed: %s", exc)
-        return {"teams": [], "confidence": 0.0, "raw_text": None, "backend": "none"}
+        log.warning("Scoreboard detection failed: %s", exc)
+        return base
+
+    base["ocr_raw_text"] = result.get("raw_text")
+    base["ocr_backend"] = "tesseract"
+    if not result.get("teams"):
+        return base
+
+    votes = result.get("votes", 0)
+    confidence = "ocr_high" if votes >= 3 else "ocr_medium" if votes == 2 else "ocr_low"
+    base.update({
+        "confidence":     confidence,
+        "detected_teams": result["teams"],
+        "note":           _build_note(confidence),
+        "ocr_votes":      votes,
+        "ocr_frames":     result.get("frames", 0),
+    })
+    return base
 
 
 # ── Filename detection ───────────────────────────────────────────────────────
@@ -133,30 +115,13 @@ def _filename_date(text: str) -> str | None:
 
 # ── Note builder ─────────────────────────────────────────────────────────────
 
-def _build_note(confidence: str, ocr_result: dict) -> str:
-    backend = ocr_result.get("backend", "none")
+def _build_note(confidence: str) -> str:
     if confidence == "ocr_high":
-        return (
-            f"Teams identified with high confidence via OCR ({backend}). "
-            "Searching StatsBomb automatically."
-        )
+        return "Teams read from the on-screen scoreboard in several frames."
     if confidence == "ocr_medium":
-        return (
-            f"Teams detected via OCR ({backend}) with moderate confidence — "
-            "please verify the suggested match."
-        )
+        return "Teams read from the scoreboard in two frames — please verify the match."
     if confidence == "ocr_low":
-        return (
-            f"OCR ({backend}) found text but team matching is uncertain. "
-            "Use manual search to confirm."
-        )
+        return "Teams read from the scoreboard in one frame only — please verify."
     if confidence == "filename":
-        return (
-            "Teams inferred from filename. OCR not available or scoreboard not "
-            "detected — install opencv-python-headless and easyocr for automatic "
-            "identification."
-        )
-    return (
-        "Could not detect teams automatically. "
-        "Search manually using team or competition name."
-    )
+        return "Teams inferred from the filename."
+    return "Could not detect teams automatically. Search manually using team or competition name."

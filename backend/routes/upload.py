@@ -46,9 +46,8 @@ def register_video():
     if source is None:
         return jsonify({"error": f"Unknown video: {filename}"}), 404
 
-    # For remote sources analyze_video sees a URL, skips OCR (not a local
-    # file) and falls back to filename parsing — exactly what we want, since
-    # OCR-ing a remote 1 GB video on the deployed instance is impractical.
+    # Filename-based only, so the video opens at once; the frontend then
+    # asks /api/video/detect-match to read the scoreboard.
     match_info = analyze_video(source, filename)
     return jsonify({
         "message": "Video registered",

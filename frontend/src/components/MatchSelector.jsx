@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { searchMatches, fetchEvents } from "../services/api";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { searchMatches, fetchEvents, detectMatch } from "../services/api";
 import styles from "./MatchSelector.module.css";
 
 // ── Confidence metadata ───────────────────────────────────────────────────────
@@ -9,6 +9,7 @@ const CONFIDENCE_META = {
   ocr_medium: { label: "OCR — moderate confidence", color: "#f39c12", icon: "◎", description: "Scoreboard detected but team names may need verification." },
   ocr_low:    { label: "OCR — low confidence",      color: "#e67e22", icon: "○", description: "Scoreboard text was found but couldn't be parsed clearly." },
   filename:   { label: "Filename detection",         color: "#3498db", icon: "◈", description: "Teams inferred from the video filename." },
+  detecting:  { label: "Reading scoreboard…",       color: "#7c5cfc", icon: "◌", description: "Checking the on-screen scoreboard against StatsBomb fixtures (can take up to a minute)." },
   none:       { label: "Not detected",               color: "#666",    icon: "◌", description: "No automatic detection. Enter a team name to search." },
 };
 
@@ -27,30 +28,53 @@ function parseQuery(q) {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function MatchSelector({ matchInfo, onMatchSelected }) {
-  const confidence = matchInfo?.confidence ?? "none";
+export default function MatchSelector({ matchInfo: initialInfo, videoFilename, onMatchSelected }) {
+  // Starts as the instant filename-based guess; replaced by the scoreboard
+  // detection result when that finishes.
+  const [matchInfo, setMatchInfo] = useState(initialInfo);
+  const [detecting, setDetecting] = useState(Boolean(videoFilename));
+  const confidence = detecting && !(matchInfo?.detected_teams?.length)
+    ? "detecting" : (matchInfo?.confidence ?? "none");
   const teams      = matchInfo?.detected_teams ?? [];
   const ocrText    = matchInfo?.ocr_raw_text;
   const ocrBackend = matchInfo?.ocr_backend;
   const meta       = getMeta(confidence);
 
   const [query, setQuery]           = useState("");
+  // Set once the user types a search, so detection doesn't overwrite it.
+  const userEditedRef = useRef(false);
   const [competition, setCompetition] = useState("");
   const [allResults, setAllResults] = useState([]);   // raw from backend
   const [searching, setSearching]   = useState(false);
   const [loadingId, setLoadingId]   = useState(null);
   const [error, setError]           = useState(null);
 
-  // Auto-search on mount if teams were detected
+  // Auto-search from the filename guess at once, then read the scoreboard
+  // and re-search with StatsBomb's own team names if that finds the fixture.
   useEffect(() => {
-    if (teams.length >= 2) {
-      const seed = `${teams[0]} vs ${teams[1]}`;
+    const seedSearch = (t) => {
+      if (t.length === 0 || userEditedRef.current) return;
+      const seed = t.length >= 2 ? `${t[0]} vs ${t[1]}` : t[0];
       setQuery(seed);
       runSearch(seed, "");
-    } else if (teams.length === 1) {
-      setQuery(teams[0]);
-      runSearch(teams[0], "");
-    }
+    };
+    seedSearch(initialInfo?.detected_teams ?? []);
+
+    if (!videoFilename) return undefined;
+    let cancelled = false;
+    detectMatch(videoFilename)
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data.confidence?.startsWith("ocr")) {
+          setMatchInfo(data);
+          seedSearch(data.detected_teams ?? []);
+        } else {
+          setMatchInfo((prev) => ({ ...prev, ocr_raw_text: data.ocr_raw_text, ocr_backend: data.ocr_backend }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setDetecting(false); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -157,7 +181,7 @@ export default function MatchSelector({ matchInfo, onMatchSelected }) {
             type="text"
             placeholder="Barcelona vs Juventus"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { userEditedRef.current = true; setQuery(e.target.value); }}
             onKeyDown={(e) => e.key === "Enter" && handleSearch()}
           />
         </div>

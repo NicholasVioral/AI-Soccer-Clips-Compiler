@@ -54,7 +54,7 @@ backend/
 └── services/
     ├── clip_extractor.py   # Core: events_to_segments + generate_highlight_reel
     ├── clock_scanner.py    # OCR-based clock map builder
-    ├── ocr_engine.py       # Frame extraction + Tesseract OCR
+    ├── team_detector.py    # Scoreboard OCR → StatsBomb fixture
     ├── statsbomb_client.py # statsbombpy wrapper with caching
     └── video_analyzer.py   # Scoreboard OCR + filename parsing for auto-ID
 ```

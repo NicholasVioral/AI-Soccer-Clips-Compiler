@@ -58,6 +58,11 @@ export const externalClipUrl = (id) => `${API_URL}/api/external-clips/${id}`;
 export const scanClock = (filename, force = false) =>
   api.post("/video/scan-clock", { filename, force }, { timeout: 300_000 }); // 5-min timeout
 
+// Reads the on-screen scoreboard and matches it to a StatsBomb fixture.
+// Returns a match_info object (confidence "ocr_*" when it found the teams).
+export const detectMatch = (filename) =>
+  api.post("/video/detect-match", { filename }, { timeout: 180_000 });
+
 export const checkScanAvailable = () => api.get("/video/scan-check");
 
 // Register a file already sitting in the uploads folder (e.g. one downloaded

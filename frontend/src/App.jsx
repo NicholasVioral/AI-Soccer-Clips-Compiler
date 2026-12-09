@@ -283,7 +283,9 @@ export default function App() {
                 <section className={styles.card}>
                   <h2>3. Confirm Match</h2>
                   <MatchSelector
+                    key={videoFilename ?? videoUrl}
                     matchInfo={matchInfo}
+                    videoFilename={videoFilename}
                     onMatchSelected={handleMatchSelected}
                   />
                 </section>

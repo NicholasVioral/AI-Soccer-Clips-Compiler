@@ -219,3 +219,34 @@ def ocr_test():
 
     result["source"] = source
     return jsonify(result), 200
+
+
+# Scoreboard detection results per source; detection takes seconds to a
+# minute, and the same video is often reopened.
+_detect_cache: dict[str, dict] = {}
+
+
+@video_bp.route("/video/detect-match", methods=["POST"])
+def detect_match_route():
+    """
+    POST /api/video/detect-match   Body: {"filename": "..."}
+
+    Reads the on-screen scoreboard in a few frames and matches it against
+    StatsBomb's fixtures. Returns a match_info dict (see
+    services.video_analyzer); confidence "none"/"filename" when the
+    scoreboard couldn't be matched.
+    """
+    from services.video_analyzer import detect_from_scoreboard
+
+    data     = request.get_json(force=True, silent=True) or {}
+    filename = data.get("filename", "")
+    if not filename:
+        return jsonify({"error": "filename is required"}), 400
+    source = resolve_source(current_app.config["UPLOAD_FOLDER"], filename)
+    if source is None:
+        return jsonify({"error": f"Video not found: {filename}"}), 404
+
+    key = _cache_path(source) or source
+    if key not in _detect_cache:
+        _detect_cache[key] = detect_from_scoreboard(source, filename)
+    return jsonify(_detect_cache[key]), 200
