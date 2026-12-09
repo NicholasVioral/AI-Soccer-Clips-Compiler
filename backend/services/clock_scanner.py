@@ -38,6 +38,7 @@ Requirements
 """
 
 from __future__ import annotations
+import contextlib
 import logging
 import os
 import re
@@ -570,6 +571,61 @@ def _longest_non_decreasing(rs: list[dict]) -> list[dict]:
 # Public API
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Opening the video
+# ---------------------------------------------------------------------------
+
+def _download(url: str) -> str:
+    """Stream *url* to a temp file and return its path (caller deletes it)."""
+    import tempfile
+    import urllib.request
+
+    fd, path = tempfile.mkstemp(suffix=os.path.splitext(url.split("?")[0])[1] or ".mp4")
+    try:
+        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(url, timeout=60) as resp:
+            shutil.copyfileobj(resp, out, length=4 * 1024 * 1024)
+    except Exception:
+        os.remove(path)
+        raise
+    return path
+
+
+@contextlib.contextmanager
+def _open_capture(video_path: str, cv2):
+    """
+    Yield an opened cv2.VideoCapture for *video_path*.
+
+    The Linux opencv-python(-headless) wheels bundle an FFmpeg built without
+    TLS, so they cannot open https:// URLs (e.g. GitHub release assets) even
+    though the Windows wheels can. When a URL won't open directly, download
+    it to a temp file, scan that, and delete it afterwards.
+    """
+    cap = cv2.VideoCapture(video_path)
+    tmp = None
+    if not cap.isOpened() and video_path.startswith(("http://", "https://")):
+        cap.release()
+        log.info("OpenCV cannot open %s directly; downloading it for the scan", video_path)
+        try:
+            tmp = _download(video_path)
+        except Exception as exc:
+            raise RuntimeError(f"Cannot download video: {video_path} ({exc})") from exc
+        cap = cv2.VideoCapture(tmp)
+    if not cap.isOpened():
+        cap.release()
+        if tmp:
+            os.remove(tmp)
+        raise RuntimeError(f"Cannot open video: {video_path}")
+    try:
+        yield cap
+    finally:
+        cap.release()
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
 def scan_available() -> bool:
     """Return True if OpenCV, pytesseract and the tesseract binary are present."""
     try:
@@ -598,11 +654,7 @@ def scan_video_clock(
     import numpy as np
     _find_tesseract(pytesseract)
 
-    cap = cv2.VideoCapture(video_path)
-    if not cap.isOpened():
-        raise RuntimeError(f"Cannot open video: {video_path}")
-
-    try:
+    with _open_capture(video_path, cv2) as cap:
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         duration = total_frames / fps
@@ -644,8 +696,6 @@ def scan_video_clock(
 
             if on_progress:
                 on_progress(i + 1, n)
-    finally:
-        cap.release()
 
     cleaned = _clean(raw)
     log.info(
@@ -664,11 +714,7 @@ def debug_frames(video_path: str, timestamps: list) -> list[dict]:
     import numpy as np
     _find_tesseract(pytesseract)
 
-    cap = cv2.VideoCapture(video_path)
-    if not cap.isOpened():
-        raise RuntimeError(f"Cannot open video: {video_path}")
-
-    try:
+    with _open_capture(video_path, cv2) as cap:
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         duration = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) / fps
         boxes = _locate_clock(cap, fps, duration, cv2, np, pytesseract)
@@ -691,8 +737,6 @@ def debug_frames(video_path: str, timestamps: list) -> list[dict]:
                     _read_clock(frame, b, cv2, np, pytesseract) for b in boxes
                 ],
             })
-    finally:
-        cap.release()
     return results
 
 

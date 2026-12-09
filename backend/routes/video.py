@@ -54,6 +54,18 @@ def _save_cached(path: str | None, clock_map: list) -> None:
         log.warning("Could not cache clock map: %s", exc)
 
 
+def _load_prebuilt(filename: str) -> list | None:
+    """
+    Clock map committed in backend/clock_maps/ for a hosted match video.
+    Scanning a full match on the free hosting tier takes minutes, so the maps
+    for the videos in remote_videos.json are generated offline and shipped.
+    """
+    name = os.path.basename(filename)
+    if not name:
+        return None
+    return _load_cached(os.path.join(current_app.root_path, "clock_maps", f"{name}.json")) or None
+
+
 @video_bp.route("/video/scan-clock", methods=["POST"])
 def scan_clock():
     """
@@ -87,14 +99,14 @@ def scan_clock():
     if not filename:
         return jsonify({"error": "filename is required"}), 400
 
-    # Local path or hosting URL — OpenCV's VideoCapture reads HTTP directly.
+    # Local path or hosting URL (the scanner downloads URLs OpenCV can't open).
     video_path = resolve_source(current_app.config["UPLOAD_FOLDER"], filename)
     if video_path is None:
         return jsonify({"error": f"Video not found: {filename}"}), 404
 
     force      = bool(data.get("force"))
     cache_file = _cache_path(video_path)
-    clock_map  = None if force else _load_cached(cache_file)
+    clock_map  = None if force else (_load_cached(cache_file) or _load_prebuilt(filename))
     cached     = clock_map is not None
 
     if clock_map is None:
