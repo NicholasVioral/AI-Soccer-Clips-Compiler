@@ -84,3 +84,15 @@ export const startFootballiaDownload = (matchUrl, title) =>
 
 export const footballiaDownloadStatus = (jobId) =>
   api.get(`/footballia/download/${jobId}`);
+
+// ── Clock OCR test ─────────────────────────────────────────────────────────
+// Runs the broadcast-clock OCR on one frame: either an uploaded screenshot
+// or the frame of a loaded video at `timestamp` seconds.
+export const testClockOcrImage = (file) => {
+  const form = new FormData();
+  form.append("image", file);
+  return api.post("/video/ocr-test", form, { timeout: 120_000 });
+};
+
+export const testClockOcrFrame = (filename, timestamp) =>
+  api.post("/video/ocr-test", { filename, timestamp }, { timeout: 120_000 });

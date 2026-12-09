@@ -238,11 +238,29 @@ def _colon_candidates(frame, cv2, np) -> list[tuple[int, int, int, int]]:
                 right = chain(sorted((i for i in ds if st[i][0] >= cx),
                                      key=lambda i: st[i][0]),
                               max(xa + wa, xb + wb), False)
-                if not (1 <= len(left) <= 3 and len(right) == 2):
+                # The last seconds digit often touches the scoreboard's edge,
+                # a flag or a border and fuses into one larger blob. Accept a
+                # taller blob starting right after the first seconds digit
+                # and take a digit's width of it.
+                fused_x1 = None
+                if len(right) == 1:
+                    r0 = right[0]
+                    edge = st[r0][0] + st[r0][2]
+                    for i in range(1, n):
+                        x, y, w, h, _a = st[i]
+                        if (i not in ds and 0 <= x - edge <= dh * 0.6
+                                and dh * 0.9 <= h <= dh * 3 and w >= st[r0][2] * 0.6
+                                and y <= st[r0][1] + dh * 0.3
+                                and y + h >= st[r0][1] + st[r0][3] - dh * 0.3):
+                            fused_x1 = x + st[r0][2]
+                            break
+                if not (1 <= len(left) <= 3 and (len(right) == 2 or fused_x1)):
                     continue
                 comps = left + right
                 x0 = min(st[i][0] for i in comps)
                 x1 = max(st[i][0] + st[i][2] for i in comps)
+                if fused_x1:
+                    x1 = max(x1, fused_x1)
                 y0 = min(st[i][1] for i in comps)
                 y1 = max(st[i][1] + st[i][3] for i in comps)
                 boxes.append(tuple(int(v / scale) for v in (x0, y0, x1 - x0, y1 - y0)))
@@ -738,6 +756,81 @@ def debug_frames(video_path: str, timestamps: list) -> list[dict]:
                 ],
             })
     return results
+
+
+def _png_b64(img, cv2, ext=".png", params=None) -> str:
+    import base64
+    ok, buf = cv2.imencode(ext, img, params or [])
+    return base64.b64encode(buf.tobytes()).decode("ascii") if ok else ""
+
+
+def test_frame(frame) -> dict:
+    """
+    Run the clock locator and reader on one BGR frame and report every step,
+    for the on-site OCR test panel:
+
+      frame_size, clock_box, reading (match seconds or None), clock (MM:SS),
+      candidates  — every box the colon detector / word OCR proposed and
+                    what the reader returns for it,
+      ocr_text    — raw Tesseract output for each isolated-glyph image,
+      annotated   — JPEG (base64) of the frame with the boxes drawn,
+      crop        — PNG (base64) of the clock crop,
+      glyphs      — PNGs (base64) of the cleaned images sent to Tesseract.
+    """
+    cv2, pytesseract = _import_deps()
+    import numpy as np
+    _find_tesseract(pytesseract)
+
+    h, w = frame.shape[:2]
+    method = "colon"
+    boxes = _colon_candidates(frame, cv2, np)
+    if not boxes:
+        method = "word-ocr"
+        boxes = [b for _, b in _time_tokens(frame, cv2, pytesseract)]
+
+    candidates = [
+        {"box": list(b), "reading": _read_clock(frame, b, cv2, np, pytesseract)}
+        for b in boxes
+    ]
+    hits = [c for c in candidates if c["reading"] is not None]
+    best = hits[0] if hits else (candidates[0] if candidates else None)
+
+    annotated = frame.copy()
+    lw = max(2, w // 640)
+    for c in candidates:
+        x, y, bw, bh = c["box"]
+        colour = (80, 220, 120) if c["reading"] is not None else (60, 60, 230)
+        cv2.rectangle(annotated, (x, y), (x + bw, y + bh), colour, lw)
+    cv2.line(annotated, (0, int(h * CLOCK_TOP)), (w, int(h * CLOCK_TOP)), (200, 160, 60), 1)
+    if annotated.shape[1] > 1280:
+        f = 1280 / annotated.shape[1]
+        annotated = cv2.resize(annotated, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+
+    crop_b64, glyphs, ocr_text = "", [], []
+    if best:
+        roi, digit_h = _crop(frame, tuple(best["box"]))
+        if roi is not None:
+            crop_b64 = _png_b64(roi, cv2)
+            for img in _glyph_images(roi, digit_h, cv2, np):
+                glyphs.append(_png_b64(img, cv2))
+                try:
+                    ocr_text.append(pytesseract.image_to_string(img, config=_PSM7).strip())
+                except Exception as exc:
+                    ocr_text.append(f"<error: {exc}>")
+
+    reading = best["reading"] if best else None
+    return {
+        "frame_size": f"{w}x{h}",
+        "method": method if boxes else None,
+        "clock_box": best["box"] if best else None,
+        "reading": reading,
+        "clock": f"{reading // 60}:{reading % 60:02d}" if reading is not None else None,
+        "candidates": candidates,
+        "ocr_text": ocr_text,
+        "annotated": _png_b64(annotated, cv2, ".jpg", [cv2.IMWRITE_JPEG_QUALITY, 80]),
+        "crop": crop_b64,
+        "glyphs": glyphs,
+    }
 
 
 # A splice in the recording (halftime cut out, missing footage) shows up as

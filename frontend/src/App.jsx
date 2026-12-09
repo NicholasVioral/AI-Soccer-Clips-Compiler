@@ -10,6 +10,7 @@ import EventTimeline from "./components/EventTimeline";
 import PlayerHighlights from "./components/PlayerHighlights";
 import ServerStatusBadge from "./components/ServerStatusBadge";
 import DemoSection from "./components/DemoSection";
+import ClockOcrTest from "./components/ClockOcrTest";
 import { scanClock } from "./services/api";
 import { interpolateVideoTime } from "./services/clockUtils";
 import { loadSavedOffsets, saveOffsets } from "./services/syncStore"; // SYNC PERSIST (remove to disable)
@@ -228,6 +229,8 @@ export default function App() {
             </ul>
           )}
 
+          {!videoUrl && <ClockOcrTest />}
+
           {!videoUrl && <DemoSection />}
         </div>
 
@@ -253,6 +256,8 @@ export default function App() {
                 clockMapSize={clockMap ? clockMap.length : 0}
                 onRescan={videoFilename ? () => startScan(videoFilename, true) : undefined}
               />
+
+              <ClockOcrTest videoFilename={videoFilename} currentTime={currentTime} />
 
               {timelineReady && (
                 <EventTimeline

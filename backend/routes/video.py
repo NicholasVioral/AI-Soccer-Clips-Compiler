@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from flask import Blueprint, request, jsonify, current_app
-from services.clock_scanner import scan_video_clock, scan_available, debug_frames
+from services.clock_scanner import scan_video_clock, scan_available, debug_frames, test_frame
 from services.video_sources import resolve_source, is_url
 
 log = logging.getLogger(__name__)
@@ -153,3 +153,69 @@ def scan_debug():
         return jsonify({"error": str(exc)}), 500
 
     return jsonify({"results": results}), 200
+
+
+def _grab_frame(source: str, ts: float):
+    """Decode the frame at *ts* seconds with ffmpeg (works on local files and URLs)."""
+    import subprocess
+    import cv2
+    import numpy as np
+
+    cmd = [
+        "ffmpeg", "-v", "error", "-ss", f"{max(0.0, ts):.3f}", "-i", source,
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, timeout=90)
+    if proc.returncode != 0 or not proc.stdout:
+        raise RuntimeError(
+            "ffmpeg could not read a frame at %.1f s: %s"
+            % (ts, proc.stderr.decode(errors="replace").strip()[-300:] or "no output")
+        )
+    return cv2.imdecode(np.frombuffer(proc.stdout, np.uint8), cv2.IMREAD_COLOR)
+
+
+@video_bp.route("/video/ocr-test", methods=["POST"])
+def ocr_test():
+    """
+    POST /api/video/ocr-test
+    Either multipart with an "image" file (a broadcast screenshot), or JSON
+    {"filename": "...", "timestamp": 1234.5} to test a frame of a loaded video.
+
+    Runs the clock locator + reader on that single frame and returns every
+    step (boxes, raw OCR text, cleaned glyph images) — see
+    services.clock_scanner.test_frame.
+    """
+    if not scan_available():
+        return jsonify({"error": "OCR unavailable: opencv-python, pytesseract or the Tesseract binary is missing on the server."}), 503
+
+    import cv2
+    import numpy as np
+
+    try:
+        upload = request.files.get("image")
+        if upload:
+            frame = cv2.imdecode(np.frombuffer(upload.read(), np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                return jsonify({"error": "Could not decode that image."}), 400
+            source = upload.filename or "upload"
+        else:
+            data     = request.get_json(force=True, silent=True) or {}
+            filename = data.get("filename", "")
+            if not filename:
+                return jsonify({"error": "Send an image file or a filename + timestamp."}), 400
+            video_path = resolve_source(current_app.config["UPLOAD_FOLDER"], filename)
+            if video_path is None:
+                return jsonify({"error": f"Video not found: {filename}"}), 404
+            ts = float(data.get("timestamp", 0))
+            frame = _grab_frame(video_path, ts)
+            if frame is None:
+                return jsonify({"error": "Could not decode the video frame."}), 500
+            source = f"{filename} @ {ts:.1f}s"
+
+        result = test_frame(frame)
+    except Exception as exc:
+        log.exception("OCR test failed")
+        return jsonify({"error": str(exc)}), 500
+
+    result["source"] = source
+    return jsonify(result), 200
