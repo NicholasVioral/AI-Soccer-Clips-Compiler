@@ -41,6 +41,12 @@ def health():
     """Cheap liveness ping the frontend uses to wake the free-tier instance."""
     return jsonify({"status": "ok"}), 200
 
+
+# Match detection needs StatsBomb's fixture list; fetch it now rather than on
+# the first upload.
+from services.statsbomb_index import warm_index_async  # noqa: E402
+warm_index_async()
+
 if __name__ == "__main__":
     # use_reloader=False prevents the watchdog from watching site-packages
     # (torch/easyocr installs trigger constant restarts otherwise)

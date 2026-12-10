@@ -9,7 +9,7 @@ const CONFIDENCE_META = {
   ocr_medium: { label: "OCR — moderate confidence", color: "#f39c12", icon: "◎", description: "Scoreboard detected but team names may need verification." },
   ocr_low:    { label: "OCR — low confidence",      color: "#e67e22", icon: "○", description: "Scoreboard text was found but couldn't be parsed clearly." },
   filename:   { label: "Filename detection",         color: "#3498db", icon: "◈", description: "Teams inferred from the video filename." },
-  detecting:  { label: "Reading scoreboard…",       color: "#7c5cfc", icon: "◌", description: "Checking the on-screen scoreboard against StatsBomb fixtures (can take up to a minute)." },
+  detecting:  { label: "Reading scoreboard…",       color: "#7c5cfc", icon: "◌", description: "Checking the on-screen scoreboard against StatsBomb fixtures (can take a few minutes)." },
   none:       { label: "Not detected",               color: "#666",    icon: "◌", description: "No automatic detection. Enter a team name to search." },
 };
 
@@ -62,7 +62,8 @@ export default function MatchSelector({ matchInfo: initialInfo, videoFilename, o
 
     if (!videoFilename) return undefined;
     let cancelled = false;
-    detectMatch(videoFilename)
+    const controller = new AbortController();
+    detectMatch(videoFilename, { signal: controller.signal })
       .then(({ data }) => {
         if (cancelled) return;
         if (data.confidence?.startsWith("ocr")) {
@@ -74,7 +75,7 @@ export default function MatchSelector({ matchInfo: initialInfo, videoFilename, o
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setDetecting(false); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

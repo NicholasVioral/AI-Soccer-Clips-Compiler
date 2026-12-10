@@ -11,7 +11,9 @@ either home/away order.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import threading
 import time
@@ -71,14 +73,88 @@ def _build_index() -> dict[str, list[tuple[str, str]]]:
     return dict(idx)
 
 
+# Built once per container and shared by the gunicorn workers through a file,
+# so only one worker pays for the build (slow on Render's free tier).
+_DISK_CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "clock_cache", "statsbomb_index.json")
+_BUILD_LOCK = _DISK_CACHE + ".lock"
+_LOCK_STALE = 600  # seconds before an abandoned build lock is ignored
+
+
+def _load_disk() -> dict | None:
+    try:
+        if time.time() - os.path.getmtime(_DISK_CACHE) > _INDEX_TTL:
+            return None
+        with open(_DISK_CACHE, encoding="utf-8") as f:
+            return {d: [tuple(p) for p in pairs] for d, pairs in json.load(f).items()}
+    except (OSError, ValueError):
+        return None
+
+
+def _save_disk(idx: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(_DISK_CACHE), exist_ok=True)
+        tmp = f"{_DISK_CACHE}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(idx, f)
+        os.replace(tmp, _DISK_CACHE)
+    except OSError as exc:
+        log.warning("Could not save StatsBomb index: %s", exc)
+
+
+def _take_build_lock() -> bool:
+    try:
+        if time.time() - os.path.getmtime(_BUILD_LOCK) > _LOCK_STALE:
+            os.remove(_BUILD_LOCK)
+    except OSError:
+        pass
+    try:
+        os.makedirs(os.path.dirname(_BUILD_LOCK), exist_ok=True)
+        os.close(os.open(_BUILD_LOCK, os.O_CREAT | os.O_EXCL))
+        return True
+    except OSError:
+        return False
+
+
+def _load_or_build() -> dict:
+    deadline = time.time() + _LOCK_STALE
+    while True:
+        idx = _load_disk()
+        if idx is not None:
+            return idx
+        if _take_build_lock():
+            try:
+                idx = _build_index()
+                _save_disk(idx)
+                return idx
+            finally:
+                try:
+                    os.remove(_BUILD_LOCK)
+                except OSError:
+                    pass
+        if time.time() > deadline:  # the other builder seems stuck
+            return _build_index()
+        time.sleep(1)  # another worker is building it
+
+
 def get_index() -> dict[str, list[tuple[str, str]]]:
     """Return the cached StatsBomb date→matches index, building it if stale."""
     global _index, _index_time
     with _index_lock:
         if _index is None or (time.time() - _index_time) > _INDEX_TTL:
-            _index = _build_index()
+            _index = _load_or_build()
             _index_time = time.time()
         return _index
+
+
+def warm_index_async() -> None:
+    """Build the index in the background so the first detection is quick."""
+    def run():
+        try:
+            get_index()
+        except Exception as exc:
+            log.warning("StatsBomb index warm-up failed: %s", exc)
+    threading.Thread(target=run, name="statsbomb-index-warmup", daemon=True).start()
 
 
 # ── Matching helpers ─────────────────────────────────────────────────────────

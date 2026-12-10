@@ -2,6 +2,8 @@ import hashlib
 import json
 import logging
 import os
+import threading
+import time
 from flask import Blueprint, request, jsonify, current_app
 from services.clock_scanner import scan_video_clock, scan_available, debug_frames, test_frame
 from services.video_sources import resolve_source, is_url
@@ -221,9 +223,52 @@ def ocr_test():
     return jsonify(result), 200
 
 
-# Scoreboard detection results per source; detection takes seconds to a
-# minute, and the same video is often reopened.
-_detect_cache: dict[str, dict] = {}
+# Scoreboard detection runs as a background job: it can take minutes on the
+# hosted server, longer than a request should stay open. Results and the
+# in-progress marker live on disk so both gunicorn workers see them.
+_DETECT_STALE = 15 * 60  # seconds before an unfinished job is restarted
+
+
+def _detect_paths(source: str) -> tuple[str, str]:
+    base = _cache_path(source)
+    if base is None:
+        digest = hashlib.sha1(source.encode()).hexdigest()[:20]
+        base = os.path.join(current_app.root_path, "clock_cache", f"{digest}.json")
+    stem = base[:-len(".json")]
+    return f"{stem}.detect.json", f"{stem}.detect.pending"
+
+
+def _run_detection(source: str, filename: str, result_path: str, pending_path: str) -> None:
+    from services.video_analyzer import detect_from_scoreboard
+    try:
+        try:
+            result = detect_from_scoreboard(source, filename)
+        except Exception as exc:
+            log.exception("Match detection failed for %s", filename)
+            result = {"confidence": "none", "detected_teams": [], "error": str(exc)}
+        tmp = f"{result_path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(result, f)
+        os.replace(tmp, result_path)
+    finally:
+        try:
+            os.remove(pending_path)
+        except OSError:
+            pass
+
+
+def _claim_job(pending_path: str) -> bool:
+    """True if this call should start the job (none running, or it went stale)."""
+    try:
+        if time.time() - os.path.getmtime(pending_path) > _DETECT_STALE:
+            os.remove(pending_path)
+    except OSError:
+        pass
+    try:
+        os.close(os.open(pending_path, os.O_CREAT | os.O_EXCL))
+        return True
+    except OSError:
+        return False
 
 
 @video_bp.route("/video/detect-match", methods=["POST"])
@@ -232,12 +277,12 @@ def detect_match_route():
     POST /api/video/detect-match   Body: {"filename": "..."}
 
     Reads the on-screen scoreboard in a few frames and matches it against
-    StatsBomb's fixtures. Returns a match_info dict (see
-    services.video_analyzer); confidence "none"/"filename" when the
-    scoreboard couldn't be matched.
+    StatsBomb's fixtures. Starts the job on the first call and answers
+    202 {"status": "pending"} until it finishes; call again to poll. The
+    finished result is a match_info dict (see services.video_analyzer) with
+    status 200; confidence "none"/"filename" when the scoreboard couldn't be
+    matched.
     """
-    from services.video_analyzer import detect_from_scoreboard
-
     data     = request.get_json(force=True, silent=True) or {}
     filename = data.get("filename", "")
     if not filename:
@@ -246,7 +291,18 @@ def detect_match_route():
     if source is None:
         return jsonify({"error": f"Video not found: {filename}"}), 404
 
-    key = _cache_path(source) or source
-    if key not in _detect_cache:
-        _detect_cache[key] = detect_from_scoreboard(source, filename)
-    return jsonify(_detect_cache[key]), 200
+    result_path, pending_path = _detect_paths(source)
+    try:
+        with open(result_path, encoding="utf-8") as f:
+            return jsonify(json.load(f)), 200
+    except (OSError, ValueError):
+        pass
+
+    if _claim_job(pending_path):
+        threading.Thread(
+            target=_run_detection,
+            args=(source, filename, result_path, pending_path),
+            name=f"detect-match-{filename}",
+            daemon=True,
+        ).start()
+    return jsonify({"status": "pending"}), 202

@@ -59,9 +59,21 @@ export const scanClock = (filename, force = false) =>
   api.post("/video/scan-clock", { filename, force }, { timeout: 300_000 }); // 5-min timeout
 
 // Reads the on-screen scoreboard and matches it to a StatsBomb fixture.
-// Returns a match_info object (confidence "ocr_*" when it found the teams).
-export const detectMatch = (filename) =>
-  api.post("/video/detect-match", { filename }, { timeout: 300_000 });
+// The server runs this as a background job (it can take minutes on the free
+// tier), answering 202 until it's done, so poll until the result arrives.
+// Resolves to { data: match_info } (confidence "ocr_*" when it found the teams).
+export const detectMatch = async (filename, { signal, intervalMs = 4000, maxWaitMs = 15 * 60_000 } = {}) => {
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    const res = await api.post("/video/detect-match", { filename }, { timeout: 90_000, signal });
+    if (res.status !== 202) return res;
+    if (Date.now() > deadline) throw new Error("Match detection timed out");
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, intervalMs);
+      signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("aborted")); }, { once: true });
+    });
+  }
+};
 
 export const checkScanAvailable = () => api.get("/video/scan-check");
 
